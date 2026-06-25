@@ -15,7 +15,7 @@ async def get_all_books(
     sort_by: Optional[str] = None,
     sort_order: str = "asc",
     limit: int = 10,
-    offset: int = 0
+    cursor: Optional[UUID] = None
 ):
     query = select(Book)
 
@@ -25,17 +25,23 @@ async def get_all_books(
     if author is not None:
         query = query.where(func.lower(Book.author) == author.lower())
 
+    if cursor is not None:
+        query = query.where(Book.id > str(cursor))
+
     if sort_by == "title":
         query = query.order_by(
-            desc(Book.title) if sort_order == "desc" else asc(Book.title)
+            desc(Book.title) if sort_order == "desc" else asc(Book.title),
+            asc(Book.id)
         )
-
-    if sort_by == "year":
+    elif sort_by == "year":
         query = query.order_by(
-            desc(Book.year) if sort_order == "desc" else asc(Book.year)
+            desc(Book.year) if sort_order == "desc" else asc(Book.year),
+            asc(Book.id)
         )
+    else:
+        query = query.order_by(asc(Book.id))
 
-    query = query.limit(limit).offset(offset)
+    query = query.limit(limit)
 
     result = await session.execute(query)
 

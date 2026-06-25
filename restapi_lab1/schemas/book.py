@@ -1,4 +1,5 @@
 from enum import Enum
+from typing import List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, ConfigDict
@@ -21,3 +22,8 @@ class BookResponse(BookCreate):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+
+
+class BookPage(BaseModel):
+    items: List[BookResponse]
+    next_cursor: Optional[UUID] = None

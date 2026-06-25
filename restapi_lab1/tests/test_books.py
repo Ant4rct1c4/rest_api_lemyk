@@ -87,7 +87,12 @@ def test_get_all_books():
     response = client.get("/books")
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
+
+    data = response.json()
+
+    assert "items" in data
+    assert "next_cursor" in data
+    assert len(data["items"]) == 1
 
 
 def test_get_book_by_id():
@@ -164,8 +169,11 @@ def test_filter_by_status():
     response = client.get("/books?status=available")
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["status"] == "available"
+
+    data = response.json()
+
+    assert len(data["items"]) == 1
+    assert data["items"][0]["status"] == "available"
 
 
 def test_filter_by_author():
@@ -194,8 +202,11 @@ def test_filter_by_author():
     response = client.get("/books?author=Author Test")
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["author"] == "Author Test"
+
+    data = response.json()
+
+    assert len(data["items"]) == 1
+    assert data["items"][0]["author"] == "Author Test"
 
 
 def test_sort_by_year_desc():
@@ -224,11 +235,14 @@ def test_sort_by_year_desc():
     response = client.get("/books?sort_by=year&sort_order=desc")
 
     assert response.status_code == 200
-    assert response.json()[0]["year"] == 2020
-    assert response.json()[1]["year"] == 1990
+
+    data = response.json()
+
+    assert data["items"][0]["year"] == 2020
+    assert data["items"][1]["year"] == 1990
 
 
-def test_limit_offset_pagination():
+def test_cursor_pagination():
     for i in range(5):
         client.post(
             "/books",
@@ -241,10 +255,29 @@ def test_limit_offset_pagination():
             }
         )
 
-    response = client.get("/books?limit=2&offset=2")
+    first_response = client.get("/books?limit=2")
 
-    assert response.status_code == 200
-    assert len(response.json()) == 2
+    assert first_response.status_code == 200
+
+    first_data = first_response.json()
+
+    assert len(first_data["items"]) == 2
+    assert first_data["next_cursor"] is not None
+
+    cursor = first_data["next_cursor"]
+
+    second_response = client.get(f"/books?limit=2&cursor={cursor}")
+
+    assert second_response.status_code == 200
+
+    second_data = second_response.json()
+
+    assert len(second_data["items"]) == 2
+
+    first_page_ids = [book["id"] for book in first_data["items"]]
+    second_page_ids = [book["id"] for book in second_data["items"]]
+
+    assert first_page_ids != second_page_ids
 
 
 def test_validation_error():

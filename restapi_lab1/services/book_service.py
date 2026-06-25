@@ -1,10 +1,10 @@
-from typing import Optional, List
+from typing import Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.books import Book
-from schemas.book import BookCreate, BookResponse, BookStatus
+from schemas.book import BookCreate, BookResponse, BookStatus, BookPage
 from repository import book_repository
 
 
@@ -15,8 +15,8 @@ async def get_books(
     sort_by: Optional[str] = None,
     sort_order: str = "asc",
     limit: int = 10,
-    offset: int = 0
-) -> List[BookResponse]:
+    cursor: Optional[UUID] = None
+) -> BookPage:
 
     books = await book_repository.get_all_books(
         session=session,
@@ -25,10 +25,20 @@ async def get_books(
         sort_by=sort_by,
         sort_order=sort_order,
         limit=limit,
-        offset=offset
+        cursor=cursor
     )
 
-    return [BookResponse.model_validate(book) for book in books]
+    items = [BookResponse.model_validate(book) for book in books]
+
+    next_cursor = None
+
+    if len(items) == limit and len(items) > 0:
+        next_cursor = items[-1].id
+
+    return BookPage(
+        items=items,
+        next_cursor=next_cursor
+    )
 
 
 async def get_book(

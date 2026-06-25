@@ -7,11 +7,10 @@ from database import init_db
 
 
 app = FastAPI(
-    title="Library API Lab 2",
-    description="REST API for library with PostgreSQL, SQLAlchemy and Docker",
-    version="2.0.0"
+    title="Library API Lab 3",
+    description="REST API for library with PostgreSQL, SQLAlchemy, Docker and Cursor Pagination",
+    version="3.0.0"
 )
-
 
 @app.on_event("startup")
 async def on_startup():
@@ -24,4 +23,4 @@ app.include_router(books_router)
 
 @app.get("/")
 async def root():
-    return {"message": "Library API Lab 2 is running"}
+    return {"message": "Library API Lab 3 is running"}

@@ -1,11 +1,11 @@
-from typing import List, Optional, Literal
+from typing import Optional, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_session
-from schemas.book import BookCreate, BookResponse, BookStatus
+from schemas.book import BookCreate, BookResponse, BookStatus, BookPage
 from services import book_service
 
 
@@ -17,7 +17,7 @@ router = APIRouter(
 
 @router.get(
     "",
-    response_model=List[BookResponse],
+    response_model=BookPage,
     status_code=status.HTTP_200_OK
 )
 async def get_books(
@@ -26,7 +26,7 @@ async def get_books(
     sort_by: Optional[Literal["title", "year"]] = None,
     sort_order: Literal["asc", "desc"] = "asc",
     limit: int = Query(default=10, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    cursor: Optional[UUID] = None,
     session: AsyncSession = Depends(get_session)
 ):
     return await book_service.get_books(
@@ -36,7 +36,7 @@ async def get_books(
         sort_by=sort_by,
         sort_order=sort_order,
         limit=limit,
-        offset=offset
+        cursor=cursor
     )
 
 
