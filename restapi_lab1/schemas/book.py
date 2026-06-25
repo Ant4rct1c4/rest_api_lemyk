@@ -1,6 +1,7 @@
 from enum import Enum
 from uuid import UUID
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class BookStatus(str, Enum):
@@ -17,4 +18,6 @@ class BookCreate(BaseModel):
 
 
 class BookResponse(BookCreate):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID

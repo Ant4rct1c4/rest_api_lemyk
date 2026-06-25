@@ -1,14 +1,52 @@
+import os
+import asyncio
+
+os.environ["TESTING"] = "1"
+
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from main import app
-from models.books import books_db
+from database import Base, get_session
 
 
-client = TestClient(app)
+TEST_DATABASE_URL = "sqlite+aiosqlite://"
+
+test_engine = create_async_engine(
+    TEST_DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool
+)
+
+TestingSessionLocal = async_sessionmaker(
+    test_engine,
+    expire_on_commit=False
+)
+
+
+async def override_get_session():
+    async with TestingSessionLocal() as session:
+        yield session
+
+
+app.dependency_overrides[get_session] = override_get_session
+
+
+def reset_database():
+    async def _reset():
+        async with test_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+            await conn.run_sync(Base.metadata.create_all)
+
+    asyncio.run(_reset())
 
 
 def setup_function():
-    books_db.clear()
+    reset_database()
+
+
+client = TestClient(app)
 
 
 def test_create_book():
@@ -160,7 +198,7 @@ def test_filter_by_author():
     assert response.json()[0]["author"] == "Author Test"
 
 
-def test_sort_by_year():
+def test_sort_by_year_desc():
     client.post(
         "/books",
         json={
@@ -188,6 +226,25 @@ def test_sort_by_year():
     assert response.status_code == 200
     assert response.json()[0]["year"] == 2020
     assert response.json()[1]["year"] == 1990
+
+
+def test_limit_offset_pagination():
+    for i in range(5):
+        client.post(
+            "/books",
+            json={
+                "title": f"Book {i}",
+                "author": "Pagination Author",
+                "description": "Description",
+                "status": "available",
+                "year": 2000 + i
+            }
+        )
+
+    response = client.get("/books?limit=2&offset=2")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 2
 
 
 def test_validation_error():
