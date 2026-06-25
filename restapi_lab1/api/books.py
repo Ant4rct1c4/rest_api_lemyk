@@ -1,93 +1,185 @@
-from typing import List, Optional, Literal
-from uuid import UUID
+from flask import request
+from flask_restful import Resource
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-
-from repository.book_repository import MongoBookRepository, get_book_repository
-from schemas.book import BookCreate, BookResponse, BookStatus
+from schemas.book import validate_book_data, BOOK_STATUSES
 from services import book_service
 
 
-router = APIRouter(
-    prefix="/books",
-    tags=["Books"]
-)
+class BookListResource(Resource):
+    def get(self):
+        """
+        Get all books
+        ---
+        tags:
+          - Books
+        parameters:
+          - name: status
+            in: query
+            type: string
+            required: false
+            enum: [available, issued]
+          - name: author
+            in: query
+            type: string
+            required: false
+          - name: sort_by
+            in: query
+            type: string
+            required: false
+            enum: [title, year]
+          - name: sort_order
+            in: query
+            type: string
+            required: false
+            enum: [asc, desc]
+          - name: limit
+            in: query
+            type: integer
+            required: false
+            default: 10
+          - name: offset
+            in: query
+            type: integer
+            required: false
+            default: 0
+        responses:
+          200:
+            description: List of books
+        """
 
+        status = request.args.get("status")
+        author = request.args.get("author")
+        sort_by = request.args.get("sort_by")
+        sort_order = request.args.get("sort_order", "asc")
 
-@router.get(
-    "",
-    response_model=List[BookResponse],
-    status_code=status.HTTP_200_OK
-)
-async def get_books(
-    status_filter: Optional[BookStatus] = Query(default=None, alias="status"),
-    author: Optional[str] = None,
-    sort_by: Optional[Literal["title", "year"]] = None,
-    sort_order: Literal["asc", "desc"] = "asc",
-    limit: int = Query(default=10, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    repository: MongoBookRepository = Depends(get_book_repository)
-):
-    return await book_service.get_books(
-        repository=repository,
-        status=status_filter,
-        author=author,
-        sort_by=sort_by,
-        sort_order=sort_order,
-        limit=limit,
-        offset=offset
-    )
+        try:
+            limit = int(request.args.get("limit", 10))
+            offset = int(request.args.get("offset", 0))
+        except ValueError:
+            return {"message": "limit and offset must be integers"}, 400
 
+        if status is not None and status not in BOOK_STATUSES:
+            return {"message": "Invalid status"}, 400
 
-@router.get(
-    "/{book_id}",
-    response_model=BookResponse,
-    status_code=status.HTTP_200_OK
-)
-async def get_book_by_id(
-    book_id: UUID,
-    repository: MongoBookRepository = Depends(get_book_repository)
-):
-    book = await book_service.get_book(
-        repository=repository,
-        book_id=book_id
-    )
+        if sort_by is not None and sort_by not in ["title", "year"]:
+            return {"message": "sort_by must be title or year"}, 400
 
-    if book is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Book not found"
+        if sort_order not in ["asc", "desc"]:
+            return {"message": "sort_order must be asc or desc"}, 400
+
+        if limit < 1 or limit > 100:
+            return {"message": "limit must be between 1 and 100"}, 400
+
+        if offset < 0:
+            return {"message": "offset must be greater than or equal to 0"}, 400
+
+        books = book_service.get_books(
+            status=status,
+            author=author,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            limit=limit,
+            offset=offset
         )
 
-    return book
+        return books, 200
+
+    def post(self):
+        """
+        Create book
+        ---
+        tags:
+          - Books
+        parameters:
+          - in: body
+            name: body
+            required: true
+            schema:
+              type: object
+              required:
+                - title
+                - author
+                - description
+                - status
+                - year
+              properties:
+                title:
+                  type: string
+                  example: Kobzar
+                author:
+                  type: string
+                  example: Taras Shevchenko
+                description:
+                  type: string
+                  example: Collection of poems
+                status:
+                  type: string
+                  enum: [available, issued]
+                  example: available
+                year:
+                  type: integer
+                  example: 1840
+        responses:
+          201:
+            description: Book created
+          400:
+            description: Validation error
+        """
+
+        data = request.get_json(silent=True)
+
+        is_valid, error = validate_book_data(data)
+
+        if not is_valid:
+            return {"message": error}, 400
+
+        created_book = book_service.create_book(data)
+
+        return created_book, 201
 
 
-@router.post(
-    "",
-    response_model=BookResponse,
-    status_code=status.HTTP_201_CREATED
-)
-async def create_book(
-    book: BookCreate,
-    repository: MongoBookRepository = Depends(get_book_repository)
-):
-    return await book_service.create_book(
-        repository=repository,
-        book_data=book
-    )
+class BookResource(Resource):
+    def get(self, book_id):
+        """
+        Get book by ID
+        ---
+        tags:
+          - Books
+        parameters:
+          - name: book_id
+            in: path
+            type: string
+            required: true
+        responses:
+          200:
+            description: Book found
+          404:
+            description: Book not found
+        """
 
+        book = book_service.get_book(book_id)
 
-@router.delete(
-    "/{book_id}",
-    status_code=status.HTTP_204_NO_CONTENT
-)
-async def delete_book(
-    book_id: UUID,
-    repository: MongoBookRepository = Depends(get_book_repository)
-):
-    await book_service.delete_book(
-        repository=repository,
-        book_id=book_id
-    )
+        if book is None:
+            return {"message": "Book not found"}, 404
 
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return book, 200
+
+    def delete(self, book_id):
+        """
+        Delete book
+        ---
+        tags:
+          - Books
+        parameters:
+          - name: book_id
+            in: path
+            type: string
+            required: true
+        responses:
+          204:
+            description: Book deleted
+        """
+
+        book_service.delete_book(book_id)
+
+        return "", 204
