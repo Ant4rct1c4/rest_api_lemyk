@@ -1,49 +1,101 @@
 import os
-import asyncio
+from typing import Optional
+from uuid import UUID
 
 os.environ["TESTING"] = "1"
 
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from main import app
-from database import Base, get_session
+from repository.book_repository import get_book_repository
+from schemas.book import BookStatus
 
 
-TEST_DATABASE_URL = "sqlite+aiosqlite://"
+class FakeBookRepository:
+    def __init__(self):
+        self.books = []
 
-test_engine = create_async_engine(
-    TEST_DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool
-)
+    async def get_all_books(
+        self,
+        status: Optional[BookStatus] = None,
+        author: Optional[str] = None,
+        sort_by: Optional[str] = None,
+        sort_order: str = "asc",
+        limit: int = 10,
+        offset: int = 0
+    ):
+        result = list(self.books)
 
-TestingSessionLocal = async_sessionmaker(
-    test_engine,
-    expire_on_commit=False
-)
+        if status is not None:
+            result = [
+                book for book in result
+                if book["status"] == status.value
+            ]
+
+        if author is not None:
+            result = [
+                book for book in result
+                if book["author"].lower() == author.lower()
+            ]
+
+        reverse = sort_order == "desc"
+
+        if sort_by == "title":
+            result = sorted(
+                result,
+                key=lambda book: book["title"].lower(),
+                reverse=reverse
+            )
+
+        if sort_by == "year":
+            result = sorted(
+                result,
+                key=lambda book: book["year"],
+                reverse=reverse
+            )
+
+        return result[offset:offset + limit]
+
+    async def get_book_by_id(
+        self,
+        book_id: UUID
+    ):
+        for book in self.books:
+            if book["id"] == str(book_id):
+                return book
+
+        return None
+
+    async def add_book(
+        self,
+        book: dict
+    ):
+        self.books.append(book)
+
+        return book
+
+    async def delete_book(
+        self,
+        book_id: UUID
+    ):
+        self.books = [
+            book for book in self.books
+            if book["id"] != str(book_id)
+        ]
 
 
-async def override_get_session():
-    async with TestingSessionLocal() as session:
-        yield session
+fake_repository = FakeBookRepository()
 
 
-app.dependency_overrides[get_session] = override_get_session
+def override_get_book_repository():
+    return fake_repository
 
 
-def reset_database():
-    async def _reset():
-        async with test_engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
-            await conn.run_sync(Base.metadata.create_all)
-
-    asyncio.run(_reset())
+app.dependency_overrides[get_book_repository] = override_get_book_repository
 
 
 def setup_function():
-    reset_database()
+    fake_repository.books.clear()
 
 
 client = TestClient(app)
@@ -87,12 +139,7 @@ def test_get_all_books():
     response = client.get("/books")
 
     assert response.status_code == 200
-
-    data = response.json()
-
-    assert "items" in data
-    assert "next_cursor" in data
-    assert len(data["items"]) == 1
+    assert len(response.json()) == 1
 
 
 def test_get_book_by_id():
@@ -169,11 +216,8 @@ def test_filter_by_status():
     response = client.get("/books?status=available")
 
     assert response.status_code == 200
-
-    data = response.json()
-
-    assert len(data["items"]) == 1
-    assert data["items"][0]["status"] == "available"
+    assert len(response.json()) == 1
+    assert response.json()[0]["status"] == "available"
 
 
 def test_filter_by_author():
@@ -202,11 +246,8 @@ def test_filter_by_author():
     response = client.get("/books?author=Author Test")
 
     assert response.status_code == 200
-
-    data = response.json()
-
-    assert len(data["items"]) == 1
-    assert data["items"][0]["author"] == "Author Test"
+    assert len(response.json()) == 1
+    assert response.json()[0]["author"] == "Author Test"
 
 
 def test_sort_by_year_desc():
@@ -235,14 +276,11 @@ def test_sort_by_year_desc():
     response = client.get("/books?sort_by=year&sort_order=desc")
 
     assert response.status_code == 200
-
-    data = response.json()
-
-    assert data["items"][0]["year"] == 2020
-    assert data["items"][1]["year"] == 1990
+    assert response.json()[0]["year"] == 2020
+    assert response.json()[1]["year"] == 1990
 
 
-def test_cursor_pagination():
+def test_limit_offset_pagination():
     for i in range(5):
         client.post(
             "/books",
@@ -255,29 +293,11 @@ def test_cursor_pagination():
             }
         )
 
-    first_response = client.get("/books?limit=2")
+    response = client.get("/books?limit=2&offset=2")
 
-    assert first_response.status_code == 200
-
-    first_data = first_response.json()
-
-    assert len(first_data["items"]) == 2
-    assert first_data["next_cursor"] is not None
-
-    cursor = first_data["next_cursor"]
-
-    second_response = client.get(f"/books?limit=2&cursor={cursor}")
-
-    assert second_response.status_code == 200
-
-    second_data = second_response.json()
-
-    assert len(second_data["items"]) == 2
-
-    first_page_ids = [book["id"] for book in first_data["items"]]
-    second_page_ids = [book["id"] for book in second_data["items"]]
-
-    assert first_page_ids != second_page_ids
+    assert response.status_code == 200
+    assert len(response.json()) == 2
+    assert response.json()[0]["title"] == "Book 2"
 
 
 def test_validation_error():

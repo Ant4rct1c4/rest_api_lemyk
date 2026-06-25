@@ -1,81 +1,97 @@
+import re
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import select, delete, asc, desc, func
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import Depends
+from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from models.books import Book
+from database import get_database
 from schemas.book import BookStatus
 
 
-async def get_all_books(
-    session: AsyncSession,
-    status: Optional[BookStatus] = None,
-    author: Optional[str] = None,
-    sort_by: Optional[str] = None,
-    sort_order: str = "asc",
-    limit: int = 10,
-    cursor: Optional[UUID] = None
-):
-    query = select(Book)
+class MongoBookRepository:
+    def __init__(self, database: AsyncIOMotorDatabase):
+        self.collection = database["books"]
 
-    if status is not None:
-        query = query.where(Book.status == status.value)
+    @staticmethod
+    def _prepare_book(document: dict | None):
+        if document is None:
+            return None
 
-    if author is not None:
-        query = query.where(func.lower(Book.author) == author.lower())
+        document.pop("_id", None)
 
-    if cursor is not None:
-        query = query.where(Book.id > str(cursor))
+        return document
 
-    if sort_by == "title":
-        query = query.order_by(
-            desc(Book.title) if sort_order == "desc" else asc(Book.title),
-            asc(Book.id)
+    async def get_all_books(
+        self,
+        status: Optional[BookStatus] = None,
+        author: Optional[str] = None,
+        sort_by: Optional[str] = None,
+        sort_order: str = "asc",
+        limit: int = 10,
+        offset: int = 0
+    ):
+        query = {}
+
+        if status is not None:
+            query["status"] = status.value
+
+        if author is not None:
+            query["author"] = {
+                "$regex": f"^{re.escape(author)}$",
+                "$options": "i"
+            }
+
+        sort_field = "id"
+
+        if sort_by == "title":
+            sort_field = "title"
+
+        if sort_by == "year":
+            sort_field = "year"
+
+        sort_direction = -1 if sort_order == "desc" else 1
+
+        cursor = (
+            self.collection
+            .find(query)
+            .sort(sort_field, sort_direction)
+            .skip(offset)
+            .limit(limit)
         )
-    elif sort_by == "year":
-        query = query.order_by(
-            desc(Book.year) if sort_order == "desc" else asc(Book.year),
-            asc(Book.id)
+
+        documents = await cursor.to_list(length=limit)
+
+        return [self._prepare_book(document) for document in documents]
+
+    async def get_book_by_id(
+        self,
+        book_id: UUID
+    ):
+        document = await self.collection.find_one(
+            {"id": str(book_id)}
         )
-    else:
-        query = query.order_by(asc(Book.id))
 
-    query = query.limit(limit)
+        return self._prepare_book(document)
 
-    result = await session.execute(query)
+    async def add_book(
+        self,
+        book: dict
+    ):
+        await self.collection.insert_one(book)
 
-    return result.scalars().all()
+        return book
 
-
-async def get_book_by_id(
-    session: AsyncSession,
-    book_id: UUID
-):
-    query = select(Book).where(Book.id == str(book_id))
-
-    result = await session.execute(query)
-
-    return result.scalar_one_or_none()
-
-
-async def add_book(
-    session: AsyncSession,
-    book: Book
-):
-    session.add(book)
-
-    await session.commit()
-    await session.refresh(book)
-
-    return book
+    async def delete_book(
+        self,
+        book_id: UUID
+    ):
+        await self.collection.delete_one(
+            {"id": str(book_id)}
+        )
 
 
-async def delete_book(
-    session: AsyncSession,
-    book_id: UUID
-):
-    query = delete(Book).where(Book.id == str(book_id))
-
-    await session.execute(query)
-    await session.commit()
+def get_book_repository(
+    database: AsyncIOMotorDatabase = Depends(get_database)
+) -> MongoBookRepository:
+    return MongoBookRepository(database)

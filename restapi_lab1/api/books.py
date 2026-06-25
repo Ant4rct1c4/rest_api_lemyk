@@ -1,11 +1,10 @@
-from typing import Optional, Literal
+from typing import List, Optional, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import get_session
-from schemas.book import BookCreate, BookResponse, BookStatus, BookPage
+from repository.book_repository import MongoBookRepository, get_book_repository
+from schemas.book import BookCreate, BookResponse, BookStatus
 from services import book_service
 
 
@@ -17,7 +16,7 @@ router = APIRouter(
 
 @router.get(
     "",
-    response_model=BookPage,
+    response_model=List[BookResponse],
     status_code=status.HTTP_200_OK
 )
 async def get_books(
@@ -26,17 +25,17 @@ async def get_books(
     sort_by: Optional[Literal["title", "year"]] = None,
     sort_order: Literal["asc", "desc"] = "asc",
     limit: int = Query(default=10, ge=1, le=100),
-    cursor: Optional[UUID] = None,
-    session: AsyncSession = Depends(get_session)
+    offset: int = Query(default=0, ge=0),
+    repository: MongoBookRepository = Depends(get_book_repository)
 ):
     return await book_service.get_books(
-        session=session,
+        repository=repository,
         status=status_filter,
         author=author,
         sort_by=sort_by,
         sort_order=sort_order,
         limit=limit,
-        cursor=cursor
+        offset=offset
     )
 
 
@@ -47,10 +46,10 @@ async def get_books(
 )
 async def get_book_by_id(
     book_id: UUID,
-    session: AsyncSession = Depends(get_session)
+    repository: MongoBookRepository = Depends(get_book_repository)
 ):
     book = await book_service.get_book(
-        session=session,
+        repository=repository,
         book_id=book_id
     )
 
@@ -70,10 +69,10 @@ async def get_book_by_id(
 )
 async def create_book(
     book: BookCreate,
-    session: AsyncSession = Depends(get_session)
+    repository: MongoBookRepository = Depends(get_book_repository)
 ):
     return await book_service.create_book(
-        session=session,
+        repository=repository,
         book_data=book
     )
 
@@ -84,10 +83,10 @@ async def create_book(
 )
 async def delete_book(
     book_id: UUID,
-    session: AsyncSession = Depends(get_session)
+    repository: MongoBookRepository = Depends(get_book_repository)
 ):
     await book_service.delete_book(
-        session=session,
+        repository=repository,
         book_id=book_id
     )
 

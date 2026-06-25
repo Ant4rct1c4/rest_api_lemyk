@@ -1,34 +1,29 @@
 import os
 import asyncio
 
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
-from sqlalchemy.orm import declarative_base
+from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 
 
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+asyncpg://postgres:postgres@localhost:5432/library_db"
+MONGO_URL = os.getenv(
+    "MONGO_URL",
+    "mongodb://localhost:27017"
+)
+
+MONGO_DB_NAME = os.getenv(
+    "MONGO_DB_NAME",
+    "library_db"
 )
 
 
-engine = create_async_engine(
-    DATABASE_URL,
-    echo=True
-)
-
-AsyncSessionLocal = async_sessionmaker(
-    engine,
-    expire_on_commit=False
-)
-
-Base = declarative_base()
+mongo_client = AsyncIOMotorClient(MONGO_URL)
+mongo_database = mongo_client[MONGO_DB_NAME]
 
 
 async def init_db():
     for attempt in range(10):
         try:
-            async with engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
+            await mongo_client.admin.command("ping")
+            await mongo_database["books"].create_index("id", unique=True)
             return
         except Exception:
             if attempt == 9:
@@ -36,6 +31,9 @@ async def init_db():
             await asyncio.sleep(2)
 
 
-async def get_session():
-    async with AsyncSessionLocal() as session:
-        yield session
+async def close_db():
+    mongo_client.close()
+
+
+def get_database() -> AsyncIOMotorDatabase:
+    return mongo_database
